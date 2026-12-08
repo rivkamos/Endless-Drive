@@ -1,3 +1,8 @@
+## Language
+
+- All code is written in English: identifiers, comments, commit messages, and file names.
+- Chat summaries are written in Hebrew, at most one paragraph, unless the content genuinely requires more.
+
 ## Agent skills
 
 ### Issue tracker
