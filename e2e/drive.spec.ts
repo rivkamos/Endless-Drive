@@ -117,3 +117,17 @@ test("a finished race shows the results screen and saves a personal best", async
   const saved = await page.evaluate(() => localStorage.getItem("endless-drive:personal-best"));
   expect(saved).toContain("bestLap");
 });
+
+test("speed effects: wipers exist and effect strength rises with speed", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("כינוי").fill("רוכב");
+  await page.getByRole("button", { name: "כניסה" }).click();
+  await page.goto("/drive");
+  await expect(page.getByTestId("game").locator("canvas")).toBeVisible();
+  await expect(page.getByTestId("game")).toHaveAttribute("data-racing", "true", { timeout: 20000 });
+  expect(Number(await page.getByTestId("game").getAttribute("data-fx"))).toBe(0);
+  await page.keyboard.down("ArrowUp");
+  await expect.poll(async () => Number(await page.getByTestId("game").getAttribute("data-fx")), { timeout: 15000 }).toBeGreaterThan(0.2);
+  await expect(page.getByTestId("speed-fx")).not.toHaveCSS("opacity", "0");
+  await page.keyboard.up("ArrowUp");
+});

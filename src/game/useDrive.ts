@@ -5,6 +5,8 @@ import { buildTrack, pointAtDistance, projectOnTrack } from "@/lib/track/track";
 import { applyAtmosphere, buildScenery } from "@/game/scenery";
 import { buildCockpit } from "@/game/cockpit";
 import { buildCarBody } from "@/game/carBody";
+import { buildEffects } from "@/game/effects";
+import { speedIntensity } from "@/lib/effects/speedFx";
 import { lookFromKeys, nextView, stepLook, viewPose, type CameraView } from "@/lib/camera/views";
 import {
   NO_INPUT, createVehicleState, stepVehicle, surfaceFromTrack, speedKmh, type VehicleState,
@@ -64,7 +66,9 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     const rig = new THREE.Group();
     const cockpit = buildCockpit();
     const body = buildCarBody(EYE_HEIGHT);
-    rig.add(cockpit.group, body.group, camera);
+    const effects = buildEffects(el);
+    cockpit.group.add(effects.wipers);
+    rig.add(cockpit.group, body.group, camera, effects.snow);
     scene.add(rig);
     // Rear-view mirror: a second camera looking backwards, rendered to a small target shown on the mirror glass.
     const mirrorTarget = new THREE.WebGLRenderTarget(MIRROR_SIZE.width, MIRROR_SIZE.height);
@@ -77,6 +81,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     let view: CameraView = "cockpit";
     let look = 0;
     let frameNo = 0;
+    let fxTime = 0;
 
     const start = pointAtDistance(track, 0);
     let state: VehicleState = createVehicleState(start.position.x, start.position.z, start.heading);
@@ -204,7 +209,9 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       rig.rotation.set(0, state.heading + Math.PI, 0);
       const pose = viewPose(view);
       if (!pausedRef.current) look = stepLook(look, pose.allowLook ? lookFromKeys(keys) : 0, frame);
-      camera.position.set(pose.offset.x, pose.offset.y, pose.offset.z);
+      if (!pausedRef.current) fxTime += frame;
+      const shake = effects.update(pausedRef.current ? 0 : frame, fxTime, speedKmh(state));
+      camera.position.set(pose.offset.x + shake.x, pose.offset.y + shake.y, pose.offset.z);
       camera.rotation.set(-pose.pitch, pose.allowLook ? -look : 0, 0);
       cockpit.group.visible = pose.showCockpit;
       body.group.visible = pose.showBody;
@@ -220,6 +227,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       el.dataset.z = state.z.toFixed(2);
       el.dataset.view = view;
       el.dataset.look = look.toFixed(2);
+      el.dataset.fx = speedIntensity(speedKmh(state)).toFixed(2);
       el.dataset.lap = String(laps.lap);
       el.dataset.laps = laps.lapTimes.map((t) => t.toFixed(2)).join(",");
       el.dataset.racing = String(racing);
@@ -267,6 +275,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       window.removeEventListener("resize", onResize);
       for (const ai of aiCars) { scene.remove(ai.model.group); ai.model.dispose(); }
       cockpit.dispose();
+      effects.dispose();
       body.dispose();
       mirrorTarget.dispose();
       renderer.dispose();
