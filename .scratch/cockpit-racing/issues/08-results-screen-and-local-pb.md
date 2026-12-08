@@ -1,6 +1,6 @@
 # מסך תוצאות ושיא אישי מקומי
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 06, 07
 User stories: 32, 33
 
@@ -10,6 +10,10 @@ User stories: 32, 33
 ראו "Visual Style" ב-`../spec.md` (סגנון תמונת ההשראה: קוקפיט כהה עם הדגשות כתומות, שקיעה, שלג ואורנים).
 
 ## Acceptance criteria
-- [ ] מסך תוצאות בסגנון התמונה
-- [ ] שיא אישי נשמר ומוצג
-- [ ] בדיקת Playwright: מרוץ שלם מסתיים בתוצאות
+- [x] מסך תוצאות בסגנון התמונה
+- [x] שיא אישי נשמר ומוצג
+- [x] בדיקת Playwright: מרוץ שלם מסתיים בתוצאות
+
+## Comments
+
+Implemented: pure `src/lib/race/results.ts` (standings, localStorage personal best, unit-tested), `src/game/Results.tsx` results dialog (standings, lap times, fastest lap, PB with new-record flag), wired in `useDrive`. Added dev-only `?debugLaps=n` hook for e2e. Vitest, typecheck, build and the full Playwright suite pass.

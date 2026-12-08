@@ -100,3 +100,20 @@ test("AI opponents race: they are counted in the HUD and drive after GO", async 
   await expect(page.getByTestId("game")).toHaveAttribute("data-racing", "true", { timeout: 20000 });
   await expect.poll(async () => Number(await attr(page, "data-ai-speed")), { timeout: 10000 }).toBeGreaterThan(30);
 });
+
+test("a finished race shows the results screen and saves a personal best", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("כינוי").fill("רוכב");
+  await page.getByRole("button", { name: "כניסה" }).click();
+  await page.goto("/drive?debugProgress=2470&debugLaps=2");
+  await expect(page.getByTestId("game")).toHaveAttribute("data-racing", "true", { timeout: 20000 });
+  await page.keyboard.down("ArrowUp");
+  await expect(page.getByTestId("results")).toBeVisible({ timeout: 30000 });
+  await page.keyboard.up("ArrowUp");
+  await expect(page.getByTestId("results-row")).toHaveCount(5);
+  await expect(page.getByTestId("results-laps").locator("li")).toHaveCount(3);
+  await expect(page.getByTestId("results-best-lap")).not.toHaveText("-:--.--");
+  await expect(page.getByTestId("results-new-record")).toBeVisible();
+  const saved = await page.evaluate(() => localStorage.getItem("endless-drive:personal-best"));
+  expect(saved).toContain("bestLap");
+});

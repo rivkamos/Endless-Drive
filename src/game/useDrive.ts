@@ -17,6 +17,10 @@ import { inputFromKeys, resetPose, stepSteer } from "@/lib/vehicle/controls";
 import { createAiDriver, stepAi, type AiDriver, type Difficulty } from "@/lib/ai/driver";
 import { resolveContact } from "@/lib/vehicle/contact";
 import { buildAiCar, type AiCarModel } from "@/game/aiCar";
+import { buildStandings, recordRace, type PbUpdate, type Standing } from "@/lib/race/results";
+import { loadIdentity } from "@/lib/identity";
+
+export interface RaceResults { standings: Standing[]; pb: PbUpdate }
 
 const EYE_HEIGHT = 1.15;
 const MAX_FRAME = 0.1;
@@ -35,6 +39,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   const [hud, setHud] = useState<HudData>(EMPTY_HUD);
+  const [results, setResults] = useState<RaceResults | null>(null);
 
   function setPausedBoth(v: boolean) {
     pausedRef.current = v;
@@ -84,6 +89,12 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       state = createVehicleState(p.position.x, p.position.z, p.heading);
     }
     let laps = createLapState(track.length, debugProgress, 0, debugProgress);
+    // Dev/test hook: ?debugLaps=<n> starts with n laps already done (60 s each).
+    const debugLaps = process.env.NODE_ENV !== "production"
+      ? Math.min(Number(new URLSearchParams(window.location.search).get("debugLaps")) || 0, 2) : 0;
+    if (debugLaps > 0) laps = { ...laps, lap: debugLaps + 1, lapTimes: Array(debugLaps).fill(60) };
+    const playerName = loadIdentity(window.localStorage)?.nickname ?? "אורח";
+    let resultsShown = false;
 
     // Opponents: staggered grid around the start line, alternating sides of the road.
     interface AiCar {
@@ -177,6 +188,15 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
           raceTime += frame;
           laps = updateLaps(laps, projectOnTrack(track, state.x, state.z).distance, raceTime);
           for (const ai of aiCars) ai.laps = updateLaps(ai.laps, projectOnTrack(track, ai.state.x, ai.state.z).distance, raceTime);
+          if (laps.finished && !resultsShown) {
+            resultsShown = true;
+            const standings = buildStandings([
+              { name: playerName, self: true, lapTimes: laps.lapTimes, progress: totalProgress(laps) },
+              ...aiCars.map((a, i) => ({ name: `AI ${i + 1}`, self: false, lapTimes: a.laps.lapTimes, progress: totalProgress(a.laps) })),
+            ]);
+            const mine = standings.find((r) => r.self)!;
+            setResults({ standings, pb: recordRace(window.localStorage, laps.lapTimes, mine.total ?? raceTime) });
+          }
         }
       }
       const near = pointAtDistance(track, projectOnTrack(track, state.x, state.z).distance);
@@ -203,6 +223,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       el.dataset.lap = String(laps.lap);
       el.dataset.laps = laps.lapTimes.map((t) => t.toFixed(2)).join(",");
       el.dataset.racing = String(racing);
+      el.dataset.finished = String(laps.finished);
       el.dataset.aiCount = String(aiCars.length);
       el.dataset.aiSpeed = Math.max(...aiCars.map((a) => speedKmh(a.state))).toFixed(1);
       hudAcc += frame;
@@ -254,5 +275,5 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
 
-  return { paused, hud, resume: () => setPausedBoth(false) };
+  return { paused, hud, results, resume: () => setPausedBoth(false) };
 }
