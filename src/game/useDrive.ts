@@ -4,6 +4,8 @@ import * as THREE from "three";
 import { buildTrack, pointAtDistance, projectOnTrack } from "@/lib/track/track";
 import { applyAtmosphere, buildScenery } from "@/game/scenery";
 import { buildCockpit } from "@/game/cockpit";
+import { buildCarBody } from "@/game/carBody";
+import { lookFromKeys, nextView, stepLook, viewPose, type CameraView } from "@/lib/camera/views";
 import {
   NO_INPUT, createVehicleState, stepVehicle, surfaceFromTrack, speedKmh, type VehicleState,
 } from "@/lib/vehicle/sim";
@@ -12,8 +14,10 @@ import { inputFromKeys, resetPose, stepSteer } from "@/lib/vehicle/controls";
 
 const EYE_HEIGHT = 1.15;
 const MAX_FRAME = 0.1;
+const MIRROR_SIZE = { width: 384, height: 96 };
+const MIRROR_EYE = new THREE.Vector3(0.3, 0.33, -0.5);
 const GAME_KEYS = new Set([
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyR", "Escape",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyR", "Escape", "KeyC", "KeyQ", "KeyE",
 ]);
 
 /** Runs the solo driving loop inside `host`. Returns pause state and controls for the React overlay. */
@@ -40,9 +44,23 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     scene.add(scenery.group);
     const camera = new THREE.PerspectiveCamera(75, el.clientWidth / el.clientHeight, 0.05, 6000);
     camera.rotation.order = "YXZ";
+    // The rig follows the car (position and heading); the camera turns inside it for head-look.
+    const rig = new THREE.Group();
     const cockpit = buildCockpit();
-    camera.add(cockpit.group);
-    scene.add(camera);
+    const body = buildCarBody(EYE_HEIGHT);
+    rig.add(cockpit.group, body.group, camera);
+    scene.add(rig);
+    // Rear-view mirror: a second camera looking backwards, rendered to a small target shown on the mirror glass.
+    const mirrorTarget = new THREE.WebGLRenderTarget(MIRROR_SIZE.width, MIRROR_SIZE.height);
+    mirrorTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    cockpit.setMirrorTexture(mirrorTarget.texture);
+    const mirrorCam = new THREE.PerspectiveCamera(40, MIRROR_SIZE.width / MIRROR_SIZE.height, 0.2, 3000);
+    mirrorCam.position.copy(MIRROR_EYE);
+    mirrorCam.rotation.y = Math.PI;
+    rig.add(mirrorCam);
+    let view: CameraView = "cockpit";
+    let look = 0;
+    let frameNo = 0;
 
     const start = pointAtDistance(track, 0);
     let state: VehicleState = createVehicleState(start.position.x, start.position.z, start.heading);
@@ -56,6 +74,10 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       e.preventDefault();
       if (e.code === "Escape") {
         if (!e.repeat) setPausedBoth(!pausedRef.current);
+        return;
+      }
+      if (e.code === "KeyC") {
+        if (!e.repeat && !pausedRef.current) view = nextView(view);
         return;
       }
       if (e.code === "KeyR") {
@@ -90,12 +112,28 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
         }
       }
       const near = pointAtDistance(track, projectOnTrack(track, state.x, state.z).distance);
-      camera.position.set(state.x, near.position.y + EYE_HEIGHT, state.z);
-      camera.rotation.set(0, state.heading + Math.PI, 0);
+      rig.position.set(state.x, near.position.y + EYE_HEIGHT, state.z);
+      rig.rotation.set(0, state.heading + Math.PI, 0);
+      const pose = viewPose(view);
+      if (!pausedRef.current) look = stepLook(look, pose.allowLook ? lookFromKeys(keys) : 0, frame);
+      camera.position.set(pose.offset.x, pose.offset.y, pose.offset.z);
+      camera.rotation.set(-pose.pitch, pose.allowLook ? -look : 0, 0);
+      cockpit.group.visible = pose.showCockpit;
+      body.group.visible = pose.showBody;
       cockpit.update(steer, speedKmh(state), state.rpm, state.gear);
       el.dataset.speed = speedKmh(state).toFixed(1);
       el.dataset.x = state.x.toFixed(2);
       el.dataset.z = state.z.toFixed(2);
+      el.dataset.view = view;
+      el.dataset.look = look.toFixed(2);
+      // Mirror image every other frame, only while the cockpit (and so the mirror) is visible.
+      if (pose.showCockpit && frameNo++ % 2 === 0) {
+        cockpit.group.visible = false;
+        renderer.setRenderTarget(mirrorTarget);
+        renderer.render(scene, mirrorCam);
+        renderer.setRenderTarget(null);
+        cockpit.group.visible = true;
+      }
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(loop);
@@ -113,6 +151,8 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onResize);
       cockpit.dispose();
+      body.dispose();
+      mirrorTarget.dispose();
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };

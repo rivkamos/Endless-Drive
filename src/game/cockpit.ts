@@ -21,6 +21,8 @@ export interface Cockpit {
   group: THREE.Group;
   /** steer in -1..1; speed in km/h; rpm in engine rpm; gear 1-based. */
   update(steer: number, speedKmh: number, rpm: number, gear: number): void;
+  /** Shows the rear-view camera image on the mirror glass (flipped so it reads like a real mirror). */
+  setMirrorTexture(texture: THREE.Texture): void;
   dispose(): void;
 }
 
@@ -183,9 +185,27 @@ export function buildCockpit(): Cockpit {
   };
   pillar(-1); pillar(1);
   box(1.6, 0.04, 0.05, 0, -0.29, -1.05, 0x050405);
-  // Rear-view mirror housing (hanging top right); the live image arrives in a later ticket.
-  const mirror = box(0.3, 0.07, 0.04, 0.3, 0.42, -0.6, 0x0a090b);
-  mirror.rotation.y = 0.15;
+  // Rear-view mirror hanging top right: housing plus a glass plane showing the live rear camera.
+  const mirror = box(0.36, 0.11, 0.03, 0.3, 0.33, -0.6, 0x0a090b);
+  mirror.rotation.y = -0.3;
+  const mirrorGlass = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.33, 0.085)),
+    track(new THREE.MeshBasicMaterial({ color: 0x120a08 })),
+  );
+  mirrorGlass.position.copy(mirror.position);
+  mirrorGlass.rotation.y = -0.3;
+  mirrorGlass.translateZ(0.018);
+  group.add(mirrorGlass);
+
+  function setMirrorTexture(texture: THREE.Texture) {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.repeat.x = -1;
+    texture.offset.x = 1;
+    const mat = mirrorGlass.material as THREE.MeshBasicMaterial;
+    mat.map = texture;
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+  }
 
   const { wheel, mats: wm, geos: wg } = makeSteeringWheel();
   mats.push(...wm); geos.push(...wg);
@@ -223,5 +243,5 @@ export function buildCockpit(): Cockpit {
   }
 
   update(0, 0, VEHICLE_CONFIG.idleRpm, 1);
-  return { group, update, dispose };
+  return { group, update, setMirrorTexture, dispose };
 }
