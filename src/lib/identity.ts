@@ -1,10 +1,12 @@
 const KEY = "endless-drive:identity";
 
+export const NICKNAME_MAX = 16;
+
 export type Identity = { id: string; nickname: string };
 
 export function normalizeNickname(raw: string): string | null {
   const n = raw.trim().replace(/\s+/g, " ");
-  return n.length >= 1 && n.length <= 16 ? n : null;
+  return n.length >= 1 && n.length <= NICKNAME_MAX ? n : null;
 }
 
 export function loadIdentity(storage: Pick<Storage, "getItem">): Identity | null {
@@ -12,8 +14,10 @@ export function loadIdentity(storage: Pick<Storage, "getItem">): Identity | null
     const raw = storage.getItem(KEY);
     if (!raw) return null;
     const v = JSON.parse(raw);
-    if (typeof v?.id === "string" && typeof v?.nickname === "string") return v;
-  } catch {}
+    if (typeof v?.id === "string" && typeof v?.nickname === "string") return { id: v.id, nickname: v.nickname };
+  } catch {
+    // corrupt storage is treated as "no identity"
+  }
   return null;
 }
 
