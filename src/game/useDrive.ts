@@ -9,17 +9,23 @@ import { lookFromKeys, nextView, stepLook, viewPose, type CameraView } from "@/l
 import {
   NO_INPUT, createVehicleState, stepVehicle, surfaceFromTrack, speedKmh, type VehicleState,
 } from "@/lib/vehicle/sim";
-import { VEHICLE_CONFIG } from "@/lib/vehicle/config";
+import { VEHICLE_CONFIG, VEHICLE_PROFILES } from "@/lib/vehicle/config";
 import { bestLap, countdownPhase, createLapState, rankOf, totalProgress, updateLaps } from "@/lib/race/laps";
 import { beep } from "@/game/beep";
 import { EMPTY_HUD, type HudData } from "@/game/Hud";
 import { inputFromKeys, resetPose, stepSteer } from "@/lib/vehicle/controls";
+import { createAiDriver, stepAi, type AiDriver, type Difficulty } from "@/lib/ai/driver";
+import { resolveContact } from "@/lib/vehicle/contact";
+import { buildAiCar, type AiCarModel } from "@/game/aiCar";
 
 const EYE_HEIGHT = 1.15;
 const MAX_FRAME = 0.1;
 const MIRROR_SIZE = { width: 384, height: 96 };
 const MIRROR_EYE = new THREE.Vector3(0.3, 0.33, -0.5);
 const HUD_INTERVAL = 0.1;
+const AI_COUNT = 4;
+const AI_DIFFICULTY: Difficulty = "medium";
+const PROFILE_IDS = ["fast", "balanced", "stable", "balanced"] as const;
 const GAME_KEYS = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyR", "Escape", "KeyC", "KeyQ", "KeyE",
 ]);
@@ -78,6 +84,26 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       state = createVehicleState(p.position.x, p.position.z, p.heading);
     }
     let laps = createLapState(track.length, debugProgress, 0, debugProgress);
+
+    // Opponents: staggered grid around the start line, alternating sides of the road.
+    interface AiCar {
+      model: AiCarModel; state: VehicleState; driver: AiDriver; laps: ReturnType<typeof createLapState>;
+      profile: (typeof VEHICLE_PROFILES)[keyof typeof VEHICLE_PROFILES]; brake: number;
+    }
+    const aiCars: AiCar[] = Array.from({ length: AI_COUNT }, (_, i) => {
+      const along = debugProgress + 8 - i * 9;
+      const p = pointAtDistance(track, along);
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = p.position.x + p.tangent.z * side * 2.5;
+      const z = p.position.z - p.tangent.x * side * 2.5;
+      const model = buildAiCar();
+      scene.add(model.group);
+      return {
+        model, state: createVehicleState(x, z, p.heading), driver: createAiDriver(AI_DIFFICULTY, 1000 + i * 7919),
+        laps: createLapState(track.length, projectOnTrack(track, x, z).distance, 0, along),
+        profile: VEHICLE_PROFILES[PROFILE_IDS[i % PROFILE_IDS.length]], brake: 0,
+      };
+    });
     let countdown = 0;
     let lastLabel = "";
     let raceTime = 0;
@@ -135,11 +161,22 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
         const dt = VEHICLE_CONFIG.fixedDt;
         while (acc >= dt) {
           state = stepVehicle(state, { ...NO_INPUT, ...input, steer }, dt, surfaceFromTrack(track, state.x, state.z));
+          for (const ai of aiCars) {
+            const step = racing ? stepAi(ai.driver, ai.state, track, dt, ai.profile) : null;
+            if (step) { ai.driver = step.driver; ai.brake = step.input.brake; }
+            ai.state = stepVehicle(ai.state, step?.input ?? NO_INPUT, dt, surfaceFromTrack(track, ai.state.x, ai.state.z), ai.profile);
+          }
+          // Light shoves between the player and the AI cars, and among the AI cars.
+          for (let i = 0; i < aiCars.length; i++) {
+            [state, aiCars[i].state] = resolveContact(state, aiCars[i].state);
+            for (let j = i + 1; j < aiCars.length; j++) [aiCars[i].state, aiCars[j].state] = resolveContact(aiCars[i].state, aiCars[j].state);
+          }
           acc -= dt;
         }
         if (racing) {
           raceTime += frame;
           laps = updateLaps(laps, projectOnTrack(track, state.x, state.z).distance, raceTime);
+          for (const ai of aiCars) ai.laps = updateLaps(ai.laps, projectOnTrack(track, ai.state.x, ai.state.z).distance, raceTime);
         }
       }
       const near = pointAtDistance(track, projectOnTrack(track, state.x, state.z).distance);
@@ -151,6 +188,12 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       camera.rotation.set(-pose.pitch, pose.allowLook ? -look : 0, 0);
       cockpit.group.visible = pose.showCockpit;
       body.group.visible = pose.showBody;
+      for (const ai of aiCars) {
+        const p = pointAtDistance(track, projectOnTrack(track, ai.state.x, ai.state.z).distance);
+        ai.model.group.position.set(ai.state.x, p.position.y, ai.state.z);
+        ai.model.group.rotation.set(0, ai.state.heading + Math.PI, 0);
+        ai.model.setBrake(ai.brake);
+      }
       cockpit.update(steer, speedKmh(state), state.rpm, state.gear);
       el.dataset.speed = speedKmh(state).toFixed(1);
       el.dataset.x = state.x.toFixed(2);
@@ -160,19 +203,21 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       el.dataset.lap = String(laps.lap);
       el.dataset.laps = laps.lapTimes.map((t) => t.toFixed(2)).join(",");
       el.dataset.racing = String(racing);
+      el.dataset.aiCount = String(aiCars.length);
+      el.dataset.aiSpeed = Math.max(...aiCars.map((a) => speedKmh(a.state))).toFixed(1);
       hudAcc += frame;
       if (hudAcc >= HUD_INTERVAL) {
         hudAcc = 0;
         setHud({
           label: countdownLabel,
-          place: rankOf([totalProgress(laps)], 0),
-          total: 1,
+          place: rankOf([totalProgress(laps), ...aiCars.map((a) => totalProgress(a.laps))], 0),
+          total: aiCars.length + 1,
           lap: laps.lap,
           time: raceTime,
           lapTimes: laps.lapTimes,
           best: bestLap(laps),
           finished: laps.finished,
-          cars: [{ x: state.x, z: state.z, self: true }],
+          cars: [{ x: state.x, z: state.z, self: true }, ...aiCars.map((a) => ({ x: a.state.x, z: a.state.z, self: false }))],
         });
       }
       // Mirror image every other frame, only while the cockpit (and so the mirror) is visible.
@@ -199,6 +244,7 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onResize);
+      for (const ai of aiCars) { scene.remove(ai.model.group); ai.model.dispose(); }
       cockpit.dispose();
       body.dispose();
       mirrorTarget.dispose();

@@ -67,7 +67,7 @@ test("Q and E turn the head and it returns on release", async ({ page }) => {
 
 test("the HUD shows place, lap and time and the countdown holds the car", async ({ page }) => {
   await startDriving(page, false);
-  await expect(page.getByTestId("hud-place")).toHaveText("1/1");
+  await expect(page.getByTestId("hud-place")).toHaveText(/^[1-5]\/5$/);
   await expect(page.getByTestId("hud-lap")).toHaveText("1/3");
   await expect(page.getByTestId("hud-map")).toBeVisible();
   await page.keyboard.down("ArrowUp");
@@ -91,4 +91,12 @@ test("crossing the start line records a lap time", async ({ page }) => {
   await page.keyboard.up("ArrowUp");
   await expect(page.getByTestId("hud-laps").locator("li")).not.toHaveCount(0);
   await expect(page.getByTestId("hud-best")).not.toHaveText("-:--.--");
+});
+
+test("AI opponents race: they are counted in the HUD and drive after GO", async ({ page }) => {
+  await startDriving(page, false);
+  await expect(page.getByTestId("game")).toHaveAttribute("data-ai-count", "4");
+  expect(Number(await attr(page, "data-ai-speed"))).toBe(0);
+  await expect(page.getByTestId("game")).toHaveAttribute("data-racing", "true", { timeout: 20000 });
+  await expect.poll(async () => Number(await attr(page, "data-ai-speed")), { timeout: 10000 }).toBeGreaterThan(30);
 });
