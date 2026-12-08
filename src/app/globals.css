@@ -34,3 +34,14 @@ button.secondary { color: var(--text); background: #000; border: 1px solid var(-
 a.button { display: block; text-align: center; text-decoration: none; margin-top: 16px; padding: 14px; font-size: 1.1rem; font-weight: 700; border-radius: 8px; }
 a.button.secondary { color: var(--text); background: #000; border: 1px solid var(--accent); }
 a.button:not(.secondary) { color: #120a04; background: linear-gradient(180deg, var(--sun-glow), var(--accent)); box-shadow: var(--glow-accent); }
+.hud { position: absolute; inset: 0; pointer-events: none; color: var(--text); font-family: var(--font-ui); }
+.hud-top { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 6px 16px; background: rgba(7,6,11,.45); border-radius: 8px; font-size: .95rem; white-space: nowrap; }
+.hud-top b { font-size: 1.1rem; }
+.hud-laps { position: absolute; top: 12px; left: 12px; margin: 0; padding: 6px 10px; list-style: none; background: rgba(7,6,11,.45); border-radius: 8px; font-size: .8rem; color: var(--muted); }
+.hud-laps:empty { display: none; }
+.hud-laps li { display: flex; justify-content: space-between; gap: 12px; }
+.hud-laps li.best { color: var(--sun-glow); }
+.hud-laps .best-line { margin-top: 4px; color: var(--text); }
+.hud-map { position: absolute; top: 12px; right: 12px; width: 140px; height: 140px; background: rgba(7,6,11,.45); border-radius: 8px; }
+.hud-count { position: absolute; top: 28%; left: 50%; transform: translateX(-50%); font-size: 7rem; font-weight: 800; }
+.hud-count.small { font-size: 2rem; font-family: var(--font-ui); color: var(--text); }

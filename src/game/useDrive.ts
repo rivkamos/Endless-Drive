@@ -10,12 +10,16 @@ import {
   NO_INPUT, createVehicleState, stepVehicle, surfaceFromTrack, speedKmh, type VehicleState,
 } from "@/lib/vehicle/sim";
 import { VEHICLE_CONFIG } from "@/lib/vehicle/config";
+import { bestLap, countdownPhase, createLapState, rankOf, totalProgress, updateLaps } from "@/lib/race/laps";
+import { beep } from "@/game/beep";
+import { EMPTY_HUD, type HudData } from "@/game/Hud";
 import { inputFromKeys, resetPose, stepSteer } from "@/lib/vehicle/controls";
 
 const EYE_HEIGHT = 1.15;
 const MAX_FRAME = 0.1;
 const MIRROR_SIZE = { width: 384, height: 96 };
 const MIRROR_EYE = new THREE.Vector3(0.3, 0.33, -0.5);
+const HUD_INTERVAL = 0.1;
 const GAME_KEYS = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyR", "Escape", "KeyC", "KeyQ", "KeyE",
 ]);
@@ -24,6 +28,7 @@ const GAME_KEYS = new Set([
 export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
+  const [hud, setHud] = useState<HudData>(EMPTY_HUD);
 
   function setPausedBoth(v: boolean) {
     pausedRef.current = v;
@@ -65,7 +70,21 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     const start = pointAtDistance(track, 0);
     let state: VehicleState = createVehicleState(start.position.x, start.position.z, start.heading);
     let steer = 0;
+    // Dev/test hook: ?debugProgress=<metres> starts that far into the lap (never in production builds).
+    const debugProgress = process.env.NODE_ENV !== "production"
+      ? Number(new URLSearchParams(window.location.search).get("debugProgress")) || 0 : 0;
+    if (debugProgress > 0) {
+      const p = pointAtDistance(track, debugProgress);
+      state = createVehicleState(p.position.x, p.position.z, p.heading);
+    }
+    let laps = createLapState(track.length, debugProgress, 0, debugProgress);
+    let countdown = 0;
+    let lastLabel = "";
+    let raceTime = 0;
+    let hudAcc = 0;
     let acc = 0;
+    let racing = false;
+    let countdownLabel = "3";
     let last = performance.now();
     const keys = new Set<string>();
 
@@ -102,13 +121,25 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       const frame = Math.min((now - last) / 1000, MAX_FRAME);
       last = now;
       if (!pausedRef.current) {
-        const input = inputFromKeys(keys);
+        countdown += frame;
+        const phase = countdownPhase(countdown);
+        if (phase.label !== lastLabel) {
+          lastLabel = phase.label;
+          if (phase.beep) beep(phase.beep);
+        }
+        racing = phase.racing;
+        countdownLabel = phase.label;
+        const input = racing ? inputFromKeys(keys) : { steer: 0, throttle: 0, brake: 0, handbrake: false };
         steer = stepSteer(steer, input.steer, frame);
         acc += frame;
         const dt = VEHICLE_CONFIG.fixedDt;
         while (acc >= dt) {
           state = stepVehicle(state, { ...NO_INPUT, ...input, steer }, dt, surfaceFromTrack(track, state.x, state.z));
           acc -= dt;
+        }
+        if (racing) {
+          raceTime += frame;
+          laps = updateLaps(laps, projectOnTrack(track, state.x, state.z).distance, raceTime);
         }
       }
       const near = pointAtDistance(track, projectOnTrack(track, state.x, state.z).distance);
@@ -126,6 +157,24 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
       el.dataset.z = state.z.toFixed(2);
       el.dataset.view = view;
       el.dataset.look = look.toFixed(2);
+      el.dataset.lap = String(laps.lap);
+      el.dataset.laps = laps.lapTimes.map((t) => t.toFixed(2)).join(",");
+      el.dataset.racing = String(racing);
+      hudAcc += frame;
+      if (hudAcc >= HUD_INTERVAL) {
+        hudAcc = 0;
+        setHud({
+          label: countdownLabel,
+          place: rankOf([totalProgress(laps)], 0),
+          total: 1,
+          lap: laps.lap,
+          time: raceTime,
+          lapTimes: laps.lapTimes,
+          best: bestLap(laps),
+          finished: laps.finished,
+          cars: [{ x: state.x, z: state.z, self: true }],
+        });
+      }
       // Mirror image every other frame, only while the cockpit (and so the mirror) is visible.
       if (pose.showCockpit && frameNo++ % 2 === 0) {
         cockpit.group.visible = false;
@@ -159,5 +208,5 @@ export function useDrive(host: React.RefObject<HTMLDivElement | null>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
 
-  return { paused, resume: () => setPausedBoth(false) };
+  return { paused, hud, resume: () => setPausedBoth(false) };
 }
